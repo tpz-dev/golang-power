@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chuyển đổi API từ Python sang Golang — Đề xuất kỹ thuật</title>
+<meta name="claude:search" content="Trang đề xuất kỹ thuật bằng tiếng Việt về việc chuyển core backend và API từ Python sang Golang, dạng single-page app nền tối với thanh điều hướng dính và cuộn theo mục. Nội dung gồm hạn chế của GIL trong Python, giới thiệu Go, goroutine và concurrency, bảng so sánh Python với Go, điểm yếu của Go, bảng rủi ro kèm cách giảm thiểu, hệ sinh thái Gin và pgx, lộ trình bốn giai đoạn bấm xem được, và nguyên tắc migrate strangler fig. Có thể gọi là đề xuất Python sang Go của team API.">
+
+<style>
+  :root {
+    --bg:       #0b0f14;
+    --bg-2:     #111820;
+    --panel:    #161f2a;
+    --line:     #243040;
+    --line-2:   #2f3e52;
+    --ink:      #e8eef5;
+    --ink-2:    #94a3b4;
+    --ink-3:    #64748b;
+    --go:       #00add8;
+    --go-soft:  #5bc8e8;
+    --go-dim:   rgba(0, 173, 216, 0.1);
+    --py:       #f2c94c;
+    --warn:     #e8974a;
+    --ok:       #4fc98a;
+    --rad:      10px;
+    --nav-h:    58px;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { scroll-behavior: smooth; scroll-padding-top: calc(var(--nav-h) + 16px); }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+
+  code, .mono {
+    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 0.88em;
+  }
+  code {
+    background: var(--panel);
+    color: var(--go-soft);
+    padding: 0.12em 0.4em;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+  }
+
+  /* ---------- NAV ---------- */
+  nav {
+    position: sticky; top: 0; z-index: 50;
+    height: var(--nav-h);
+    background: rgba(11, 15, 20, 0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: center;
+  }
+  .nav-inner {
+    max-width: 1140px; margin: 0 auto; padding: 0 24px;
+    width: 100%; display: flex; align-items: center; gap: 24px;
+  }
+  .brand {
+    font-weight: 700; font-size: 0.9rem; letter-spacing: -0.01em;
+    white-space: nowrap; color: var(--ink);
+  }
+  .brand span { color: var(--go); }
+  .nav-links {
+    display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none;
+    margin-left: auto;
+  }
+  .nav-links::-webkit-scrollbar { display: none; }
+  .nav-links a {
+    color: var(--ink-2); text-decoration: none;
+    font-size: 0.82rem; padding: 6px 11px; border-radius: 6px;
+    white-space: nowrap; transition: color .15s, background .15s;
+  }
+  .nav-links a:hover { color: var(--ink); background: var(--panel); }
+  .nav-links a.active { color: var(--go); background: var(--go-dim); }
+
+  /* ---------- LAYOUT ---------- */
+  .wrap { max-width: 1140px; margin: 0 auto; padding: 0 24px; }
+  section { padding: 76px 0; border-bottom: 1px solid var(--line); }
+  section:last-of-type { border-bottom: none; }
+
+  .eyebrow {
+    display: inline-block;
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.14em;
+    text-transform: uppercase; color: var(--go);
+    margin-bottom: 14px;
+  }
+  h1 {
+    font-size: clamp(2.1rem, 5.5vw, 3.4rem);
+    line-height: 1.1; letter-spacing: -0.03em; font-weight: 750;
+    margin: 0 0 18px;
+  }
+  h2 {
+    font-size: clamp(1.5rem, 3.2vw, 2.1rem);
+    line-height: 1.2; letter-spacing: -0.02em; font-weight: 700;
+    margin: 0 0 14px;
+  }
+  h3 {
+    font-size: 1.04rem; font-weight: 650; margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  .lead { font-size: 1.08rem; color: var(--ink-2); max-width: 70ch; margin: 0 0 32px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--ink-2); }
+  .small { font-size: 0.88rem; }
+  .xs { font-size: 0.8rem; color: var(--ink-3); }
+
+  /* ---------- HERO ---------- */
+  .hero {
+    padding: 96px 0 72px;
+    background:
+      radial-gradient(900px 420px at 15% -10%, rgba(0,173,216,0.13), transparent 70%),
+      radial-gradient(700px 360px at 92% 8%, rgba(242,201,76,0.06), transparent 70%);
+  }
+  .hero h1 span { color: var(--go); }
+  .hero-note {
+    display: inline-flex; align-items: center; gap: 9px;
+    background: var(--panel); border: 1px solid var(--line-2);
+    border-radius: 999px; padding: 6px 15px;
+    font-size: 0.8rem; color: var(--ink-2); margin-bottom: 26px;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--go); flex: none; }
+  .hero-stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 14px; margin-top: 44px;
+  }
+  .stat {
+    background: var(--bg-2); border: 1px solid var(--line);
+    border-radius: var(--rad); padding: 18px 20px;
+  }
+  .stat .n {
+    font-size: 1.7rem; font-weight: 750; color: var(--go);
+    letter-spacing: -0.03em; line-height: 1.1;
+  }
+  .stat .l { font-size: 0.82rem; color: var(--ink-2); margin-top: 4px; }
+
+  /* ---------- CARDS ---------- */
+  .grid { display: grid; gap: 16px; }
+  .g2 { grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
+  .g3 { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .g4 { grid-template-columns: repeat(auto-fit, minmax(205px, 1fr)); }
+
+  .card {
+    background: var(--bg-2); border: 1px solid var(--line);
+    border-radius: var(--rad); padding: 22px;
+  }
+  .card h3 { color: #fff; }
+  .card p:last-child { margin-bottom: 0; }
+  .card .ico {
+    width: 32px; height: 32px; border-radius: 8px;
+    background: var(--go-dim); border: 1px solid rgba(0,173,216,0.3);
+    display: grid; place-items: center; margin-bottom: 13px;
+    font-size: 0.85rem; font-weight: 700; color: var(--go);
+  }
+
+  /* ---------- TABS ---------- */
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+  .tab {
+    background: var(--bg-2); border: 1px solid var(--line);
+    color: var(--ink-2); border-radius: 999px;
+    padding: 7px 16px; font-size: 0.86rem; cursor: pointer;
+    font-family: inherit; transition: all .15s;
+  }
+  .tab:hover { color: var(--ink); border-color: var(--line-2); }
+  .tab[aria-selected="true"] {
+    background: var(--go-dim); border-color: var(--go); color: var(--go); font-weight: 600;
+  }
+  .panel[hidden] { display: none; }
+
+  /* ---------- TABLE ---------- */
+  .tw { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--rad); }
+  table { width: 100%; border-collapse: collapse; font-size: 0.9rem; min-width: 620px; }
+  th {
+    text-align: left; padding: 13px 16px; background: var(--panel);
+    font-weight: 650; font-size: 0.82rem; letter-spacing: 0.02em;
+    border-bottom: 1px solid var(--line-2); white-space: nowrap;
+  }
+  th.py-col { color: var(--py); }
+  th.go-col { color: var(--go); }
+  td { padding: 13px 16px; border-bottom: 1px solid var(--line); vertical-align: top; color: var(--ink-2); }
+  td:first-child { color: var(--ink); font-weight: 550; }
+  tr:last-child td { border-bottom: none; }
+
+  /* ---------- GIL VISUAL ---------- */
+  .gil {
+    background: var(--bg-2); border: 1px solid var(--line);
+    border-radius: var(--rad); padding: 24px;
+  }
+  .threads { display: grid; gap: 10px; margin: 18px 0 14px; }
+  .thread { display: grid; grid-template-columns: 76px 1fr; align-items: center; gap: 12px; }
+  .thread .tn { font-size: 0.8rem; color: var(--ink-2); }
+  .track {
+    height: 26px; background: var(--panel); border-radius: 6px;
+    border: 1px solid var(--line); position: relative; overflow: hidden;
+  }
+  .slot {
+    position: absolute; top: 0; bottom: 0;
+    background: var(--go-dim); border-right: 1px solid var(--line);
+  }
+  .slot.run { background: var(--go); }
+  .slot.run::after {
+    content: 'chạy'; position: absolute; inset: 0;
+    display: grid; place-items: center;
+    font-size: 0.64rem; font-weight: 700; color: #00222c;
+  }
+  .slot.wait::after {
+    content: 'chờ GIL'; position: absolute; inset: 0;
+    display: grid; place-items: center;
+    font-size: 0.64rem; color: var(--ink-3);
+  }
+  .gil-ctl { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 16px; }
+  .btn {
+    background: var(--go-dim); border: 1px solid var(--go); color: var(--go);
+    border-radius: 7px; padding: 8px 17px; font-size: 0.86rem; font-weight: 600;
+    cursor: pointer; font-family: inherit; transition: all .15s;
+  }
+  .btn:hover { background: rgba(0,173,216,0.2); }
+  .btn.ghost { background: transparent; border-color: var(--line-2); color: var(--ink-2); }
+  .btn.ghost:hover { color: var(--ink); border-color: var(--ink-3); }
+  .btn[aria-pressed="true"] { background: var(--go); color: #00222c; }
+
+  /* ---------- MEMORY BARS ---------- */
+  .bars { display: grid; gap: 16px; margin-top: 20px; }
+  .bar-row .bl { display: flex; justify-content: space-between; font-size: 0.86rem; margin-bottom: 6px; }
+  .bar-row .bl b { color: var(--ink); font-weight: 650; }
+  .bar { height: 12px; background: var(--panel); border-radius: 999px; overflow: hidden; border: 1px solid var(--line); }
+  .bar i { display: block; height: 100%; border-radius: 999px; }
+  .bar i.go { background: var(--go); }
+  .bar i.os { background: var(--warn); }
+
+  /* ---------- TIMELINE ---------- */
+  .tl { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+  .ph {
+    background: var(--bg-2); border: 1px solid var(--line);
+    border-radius: var(--rad); padding: 20px; cursor: pointer;
+    text-align: left; font-family: inherit; color: inherit;
+    transition: all .18s; position: relative;
+  }
+  .ph:hover { border-color: var(--line-2); transform: translateY(-2px); }
+  .ph[aria-expanded="true"] { border-color: var(--go); background: var(--go-dim); }
+  .ph .pn {
+    font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em;
+    color: var(--go); text-transform: uppercase;
+  }
+  .ph .pt { font-size: 1.1rem; font-weight: 650; margin: 7px 0 3px; color: #fff; }
+  .ph .pd { font-size: 0.82rem; color: var(--ink-2); }
+  .ph-body {
+    margin-top: 16px; background: var(--bg-2);
+    border: 1px solid var(--line); border-left: 3px solid var(--go);
+    border-radius: var(--rad); padding: 22px;
+  }
+  .ph-body[hidden] { display: none; }
+
+  /* ---------- CALLOUT ---------- */
+  .note {
+    background: var(--panel); border: 1px solid var(--line-2);
+    border-left: 3px solid var(--go);
+    border-radius: 0 var(--rad) var(--rad) 0;
+    padding: 16px 20px; font-size: 0.9rem; color: var(--ink-2);
+    margin: 22px 0 0;
+  }
+  .note strong { color: var(--go-soft); }
+  .note.warn { border-left-color: var(--warn); }
+  .note.warn strong { color: var(--warn); }
+
+  .todo {
+    display: inline-block; background: rgba(232,151,74,0.12);
+    border: 1px dashed rgba(232,151,74,0.5); color: var(--warn);
+    border-radius: 5px; padding: 1px 8px; font-size: 0.85em;
+  }
+
+  ul.clean { list-style: none; padding: 0; margin: 0; }
+  ul.clean li {
+    padding-left: 22px; position: relative; margin-bottom: 9px;
+    color: var(--ink-2); font-size: 0.93rem;
+  }
+  ul.clean li::before {
+    content: ''; position: absolute; left: 4px; top: 10px;
+    width: 5px; height: 5px; border-radius: 50%; background: var(--go);
+  }
+  ul.clean li b { color: var(--ink); font-weight: 600; }
+
+  /* ---------- STEPS ---------- */
+  .steps { display: grid; gap: 14px; counter-reset: s; }
+  .step {
+    display: grid; grid-template-columns: 42px 1fr; gap: 16px;
+    background: var(--bg-2); border: 1px solid var(--line);
+    border-radius: var(--rad); padding: 20px 22px; align-items: start;
+  }
+  .step .sn {
+    width: 32px; height: 32px; border-radius: 8px;
+    background: var(--go); color: #00222c;
+    display: grid; place-items: center; font-weight: 750; font-size: 0.9rem;
+  }
+
+  footer {
+    padding: 44px 0 64px; color: var(--ink-3); font-size: 0.84rem;
+    border-top: 1px solid var(--line);
+  }
+
+  @media (max-width: 760px) {
+    .nav-links { margin-left: 0; }
+    .brand { display: none; }
+    section { padding: 56px 0; }
+    .hero { padding: 64px 0 52px; }
+    .thread { grid-template-columns: 58px 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <div class="brand">Python <span>&rarr;</span> Golang</div>
+    <div class="nav-links" id="navlinks">
+      <a href="#thach-thuc">Thách thức</a>
+      <a href="#go-la-gi">Go là gì</a>
+      <a href="#ky-thuat">Kỹ thuật</a>
+      <a href="#diem-yeu">Điểm yếu</a>
+      <a href="#so-sanh">So sánh</a>
+      <a href="#rui-ro">Rủi ro</a>
+      <a href="#lo-trinh">Lộ trình</a>
+      <a href="#de-xuat">Đề xuất</a>
+    </div>
+  </div>
+</nav>
+
+<!-- HERO -->
+<header class="hero" id="top">
+  <div class="wrap">
+    <div class="hero-note"><span class="dot"></span> Đề xuất kỹ thuật &middot; Team API &middot; Tháng 12/2026</div>
+    <h1>Chuyển đổi core backend &amp; API<br>từ Python sang <span>Golang</span></h1>
+    <p class="lead">Go là gì, vì sao đáng cân nhắc với hệ thống API hiện tại, những đánh đổi phải chấp nhận, và một lộ trình chuyển đổi từng phần có thể đảo ngược ở mỗi bước.</p>
+    <div class="hero-stats">
+      <div class="stat"><div class="n">2009</div><div class="l">Năm Go được Google công bố</div></div>
+      <div class="stat"><div class="n">1 file</div><div class="l">Binary, chạy không cần runtime</div></div>
+      <div class="stat"><div class="n">~2 KB</div><div class="l">Stack khởi đầu của goroutine</div></div>
+      <div class="stat"><div class="n">4 giai đoạn</div><div class="l">Lộ trình chuyển đổi đề xuất</div></div>
+    </div>
+    <div class="note warn">
+      <strong>Đây là đề xuất để thảo luận, chưa phải quyết định.</strong> Các số liệu hiệu năng trong tài liệu này cần được đo lại trên service thật của team trước khi đưa vào báo cáo — chỗ nào chưa có số, tài liệu để trống rõ ràng thay vì điền ước lượng.
+    </div>
+  </div>
+</header>
+
+<!-- THÁCH THỨC -->
+<section id="thach-thuc">
+  <div class="wrap">
+    <span class="eyebrow">01 — Bối cảnh</span>
+    <h2>Những thách thức khi scale với Python</h2>
+    <p class="lead">Bốn điểm đau phổ biến khi service Python lớn dần. Phần này nên được thay bằng số liệu thực tế của team khi trình bày.</p>
+
+    <div class="grid g4">
+      <div class="card">
+        <div class="ico">01</div>
+        <h3>Concurrency</h3>
+        <p class="small muted">GIL hạn chế xử lý song song thực sự. Event loop chạy trên một thread, nên một đoạn code blocking làm chậm cả service.</p>
+      </div>
+      <div class="card">
+        <div class="ico">02</div>
+        <h3>Hiệu năng</h3>
+        <p class="small muted">Cùng một tải thường cần nhiều CPU và RAM hơn, kéo theo chi phí hạ tầng.</p>
+      </div>
+      <div class="card">
+        <div class="ico">03</div>
+        <h3>Triển khai</h3>
+        <p class="small muted">Phụ thuộc môi trường Python và virtualenv; image Docker thường nặng.</p>
+      </div>
+      <div class="card">
+        <div class="ico">04</div>
+        <h3>Kiểm soát kiểu</h3>
+        <p class="small muted">Type hint không được ép buộc khi chạy; nhiều lỗi kiểu chỉ lộ ra lúc runtime.</p>
+      </div>
+    </div>
+
+    <div class="note">Câu hỏi đặt ra: <strong>Go có phù hợp hơn với nhu cầu API hiện tại không?</strong></div>
+
+    <h3 style="margin-top:48px; font-size:1.25rem">GIL: vì sao thread Python không chạy song song?</h3>
+    <div class="grid g2" style="margin-top:18px; align-items:start">
+      <div>
+        <ul class="clean">
+          <li>CPython có một <b>khóa toàn cục (GIL)</b> bảo vệ bytecode và bộ đếm tham chiếu.</li>
+          <li>Chỉ thread đang giữ GIL mới được chạy Python tại một thời điểm.</li>
+          <li>Khi chờ I/O (DB, HTTP), thread <b>nhả GIL</b> — nên tác vụ I/O-bound vẫn ổn.</li>
+          <li>Tác vụ <b>CPU-bound</b> gần như chạy tuần tự; thêm thread không làm nhanh hơn.</li>
+        </ul>
+        <div class="note">Hệ quả với API: request CPU nặng (parse, mã hóa, tính toán) phải xếp hàng sau GIL. Go không có GIL toàn cục — goroutine chạy song song trên nhiều core.</div>
+      </div>
+      <div class="gil">
+        <div class="small" style="color:var(--ink-2)" id="gilCaption">Ba thread Python, tác vụ CPU-bound</div>
+        <div class="threads" id="gilThreads"></div>
+        <div class="xs">Mỗi ô là một lát thời gian. Chỉ một thread giữ GIL tại mỗi thời điểm, các thread còn lại xếp hàng.</div>
+        <div class="gil-ctl">
+          <button class="btn" id="gilPlay" aria-pressed="false">Chạy mô phỏng</button>
+          <button class="btn ghost" id="gilMode" aria-pressed="false">Chuyển sang Go (không GIL)</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- GO LÀ GÌ -->
+<section id="go-la-gi">
+  <div class="wrap">
+    <span class="eyebrow">02 — Giới thiệu</span>
+    <h2>Go (Golang) là gì</h2>
+    <p class="lead">Ngôn ngữ biên dịch, kiểu tĩnh, do Google phát triển và công bố năm 2009. Thiết kế cho hệ thống server và hạ tầng, ưu tiên sự đơn giản.</p>
+
+    <ul class="clean" style="max-width:76ch">
+      <li>Cú pháp nhỏ, <b>tối giản có chủ đích</b> — dễ đọc và dễ review khi làm nhóm.</li>
+      <li>Có garbage collector, runtime nhẹ và thư viện chuẩn mạnh cho backend.</li>
+      <li>Biên dịch ra <b>một file binary</b>, chạy được mà không cần cài runtime.</li>
+      <li>Cam kết tương thích từ Go 1 (2012): code cũ thường vẫn biên dịch khi nâng phiên bản. Go phát hành khoảng 6 tháng một lần.</li>
+    </ul>
+
+    <h3 style="margin-top:44px; font-size:1.25rem">Sáu điểm mạnh chính</h3>
+    <div class="grid g3" style="margin-top:18px">
+      <div class="card"><h3>Concurrency tích hợp</h3><p class="small muted">Goroutine và channel giúp viết code đồng thời đơn giản, không cần async/await.</p></div>
+      <div class="card"><h3>Hiệu năng cao</h3><p class="small muted">Biên dịch native, latency ổn định, thường ít CPU và RAM hơn cho cùng workload.</p></div>
+      <div class="card"><h3>Kiểu tĩnh, lỗi sớm</h3><p class="small muted">Compiler bắt nhiều lỗi kiểu và lỗi cơ bản trước khi deploy.</p></div>
+      <div class="card"><h3>Triển khai đơn giản</h3><p class="small muted">Một file binary, image Docker nhỏ, khởi động nhanh, hợp với Kubernetes.</p></div>
+      <div class="card"><h3>Công cụ đi kèm</h3><p class="small muted"><code>go fmt</code>, <code>go vet</code>, <code>go test</code>, race detector và pprof có sẵn trong toolchain.</p></div>
+      <div class="card"><h3>Thư viện chuẩn mạnh</h3><p class="small muted"><code>net/http</code>, <code>encoding/json</code>, <code>context</code>, <code>database/sql</code> — ít phụ thuộc bên thứ ba.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- KỸ THUẬT -->
+<section id="ky-thuat">
+  <div class="wrap">
+    <span class="eyebrow">03 — Đi sâu</span>
+    <h2>Năm điểm kỹ thuật đáng chú ý</h2>
+    <p class="lead">Chọn từng mục để xem chi tiết.</p>
+
+    <div class="tabs" role="tablist">
+      <button class="tab" role="tab" aria-selected="true"  data-p="p1">Concurrency</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="p2">Hiệu năng</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="p3">Kiểu tĩnh</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="p4">Triển khai</button>
+      <button class="tab" role="tab" aria-selected="false" data-p="p5">Toolchain &amp; stdlib</button>
+    </div>
+
+    <div class="panel" id="p1">
+      <div class="grid g2" style="align-items:start">
+        <div>
+          <h3 style="font-size:1.15rem">Goroutine nhẹ và rẻ</h3>
+          <ul class="clean">
+            <li>Goroutine bắt đầu với stack <b>khoảng 2 KB</b> và tự lớn lên khi cần.</li>
+            <li>Scheduler của Go ánh xạ <b>hàng nghìn goroutine</b> lên một số ít OS thread.</li>
+            <li>Thread hệ điều hành thường có stack lớn hơn nhiều; trên Linux mặc định thường là 8 MB (ảo).</li>
+            <li>Mỗi kết nối một goroutine (<code>go handle(conn)</code>), code vẫn đọc như tuần tự.</li>
+          </ul>
+          <div class="note">Con số 2 KB là <strong>kích thước stack khởi đầu</strong>, không phải giới hạn. Mức 8 MB của thread phụ thuộc cấu hình <code>ulimit</code> trên từng máy.</div>
+        </div>
+        <div class="card">
+          <div class="small" style="color:var(--ink-2); margin-bottom:4px">Stack khởi đầu, thang logarit</div>
+          <div class="bars">
+            <div class="bar-row">
+              <div class="bl"><span>Goroutine</span><b>~2 KB</b></div>
+              <div class="bar"><i class="go" style="width:26%"></i></div>
+            </div>
+            <div class="bar-row">
+              <div class="bl"><span>OS thread (Linux, mặc định)</span><b>~8 MB ảo</b></div>
+              <div class="bar"><i class="os" style="width:100%"></i></div>
+            </div>
+          </div>
+          <p class="xs" style="margin-top:14px">Chênh lệch thực tế khoảng 4000 lần — biểu đồ vẽ theo thang logarit để nhìn được trên cùng một khung.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="p2" hidden>
+      <h3 style="font-size:1.15rem">Biên dịch native, không GIL</h3>
+      <ul class="clean" style="max-width:76ch">
+        <li>Code Go được biên dịch thành <b>mã máy</b>, không chạy qua interpreter.</li>
+        <li>Không có GIL: goroutine chạy song song trên nhiều core, tận dụng cả máy.</li>
+        <li>Garbage collector chạy đồng thời, thời gian dừng thường rất ngắn.</li>
+      </ul>
+      <div class="tw" style="margin-top:20px">
+        <table>
+          <tr><th>Chỉ số</th><th class="py-col">Python (FastAPI)</th><th class="go-col">Go</th><th>Nguồn số</th></tr>
+          <tr><td>Thời gian khởi động</td><td><span class="todo">cần đo</span></td><td><span class="todo">cần đo</span></td><td class="xs">Đo trên service thật</td></tr>
+          <tr><td>RAM mỗi pod</td><td><span class="todo">cần đo</span></td><td><span class="todo">cần đo</span></td><td class="xs">Đo trên service thật</td></tr>
+          <tr><td>CPU ở tải mục tiêu</td><td><span class="todo">cần đo</span></td><td><span class="todo">cần đo</span></td><td class="xs">Đo trên service thật</td></tr>
+          <tr><td>p95 latency</td><td><span class="todo">cần đo</span></td><td><span class="todo">cần đo</span></td><td class="xs">Đo trên service thật</td></tr>
+        </table>
+      </div>
+      <div class="note warn"><strong>Cố ý để trống.</strong> Deck gốc có một bảng đo trên service hello-world ở máy test, chỉ cho thấy tỷ lệ chênh lệch. Service thật có database và logic nghiệp vụ, nên phải đo lại trên endpoint của team trước khi kết luận. Điền số vào đây ở giai đoạn Pilot.</div>
+    </div>
+
+    <div class="panel" id="p3" hidden>
+      <h3 style="font-size:1.15rem">Lỗi bị bắt trước khi deploy</h3>
+      <ul class="clean" style="max-width:76ch">
+        <li>Kiểu được kiểm tra <b>lúc biên dịch</b>, không đợi request chạy đến đoạn code đó.</li>
+        <li>Python: type hint chỉ là gợi ý; lỗi kiểu thường lộ ra lúc chạy.</li>
+        <li>Go: <code>go build</code> và CI chặn lỗi trước khi merge và deploy.</li>
+        <li>Khi refactor đổi signature hay tên field, compiler <b>chỉ ra mọi chỗ cần sửa</b>.</li>
+      </ul>
+      <div class="note">Đây cũng là lý do codebase lớn dễ refactor hơn: thay vì tìm bằng grep và hy vọng không sót, compiler liệt kê đủ.</div>
+    </div>
+
+    <div class="panel" id="p4" hidden>
+      <h3 style="font-size:1.15rem">Một binary, image nhỏ</h3>
+      <ul class="clean" style="max-width:76ch">
+        <li>Build ra một file binary tĩnh (<code>CGO_ENABLED=0</code>), copy vào image là chạy.</li>
+        <li>Multi-stage build: image cuối dùng <code>scratch</code> hoặc <code>distroless</code>, chỉ chứa binary.</li>
+        <li>Không cần virtualenv, không cài Python và dependency trong image chạy.</li>
+        <li>Khởi động nhanh, hợp với <b>autoscaling và rolling update</b> trên Kubernetes.</li>
+      </ul>
+      <div class="note warn">Kích thước image cụ thể phụ thuộc base image và dependencies. Nên chạy <code>docker images</code> trên service thật trước khi đưa con số vào báo cáo.</div>
+    </div>
+
+    <div class="panel" id="p5" hidden>
+      <div class="grid g2" style="align-items:start">
+        <div>
+          <h3 style="font-size:1.15rem">Toolchain có sẵn</h3>
+          <ul class="clean">
+            <li><code>go fmt</code> — format theo một chuẩn duy nhất, không tranh luận về style.</li>
+            <li><code>go vet</code> — bắt lỗi đáng ngờ, ví dụ format string sai hoặc copy lock.</li>
+            <li><code>go test -race</code> — tìm data race. Theo tài liệu Go, chi phí khoảng <b>2–20 lần thời gian chạy</b> và <b>5–10 lần bộ nhớ</b>.</li>
+            <li><code>pprof</code> và benchmark — đo CPU, RAM, hiệu năng ngay trong toolchain.</li>
+          </ul>
+          <div class="note">Vì chi phí của <code>-race</code> khá lớn, nên bật trong CI cho test, <strong>không bật trên production</strong>.</div>
+        </div>
+        <div>
+          <h3 style="font-size:1.15rem">Thư viện chuẩn đủ mạnh cho API</h3>
+          <ul class="clean">
+            <li><code>net/http</code> — server và client HTTP đầy đủ, dùng được ngay cho production.</li>
+            <li><code>encoding/json</code> và <code>database/sql</code> — JSON và truy cập DB không cần cài thêm.</li>
+            <li><code>context</code> — truyền timeout và hủy request xuyên suốt chuỗi gọi.</li>
+          </ul>
+          <div class="note">Ít dependency bên thứ ba cần theo dõi hơn. Framework như Gin là lựa chọn tiện lợi, <strong>không bắt buộc</strong>.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ĐIỂM YẾU -->
+<section id="diem-yeu">
+  <div class="wrap">
+    <span class="eyebrow">04 — Nhìn thẳng</span>
+    <h2>Điểm yếu của Go cần cân nhắc</h2>
+    <p class="lead">Trình bày thẳng để đề xuất có cơ sở. Với API thông thường, GC của Go đủ tốt — vấn đề thường nằm ở RAM và cấu hình container.</p>
+
+    <div class="grid g2">
+      <div class="card">
+        <h3>GC tốn CPU và RAM</h3>
+        <p class="small muted">Thu gom tự động nhưng tốn CPU. <code>GOGC</code> mặc định 100: heap có thể lên khoảng <b style="color:var(--ink)">gấp đôi dữ liệu sống</b> trước khi GC chạy.</p>
+      </div>
+      <div class="card">
+        <h3>Đổi độ trễ thấp lấy RAM</h3>
+        <p class="small muted">Trong container có giới hạn bộ nhớ, cần tune <code>GOMEMLIMIT</code> và <code>GOGC</code> — không để mặc định.</p>
+      </div>
+      <div class="card">
+        <h3>Xử lý lỗi dài dòng</h3>
+        <p class="small muted">Mẫu <code>if err != nil</code> lặp lại khắp nơi; không có exception để gom lỗi về một chỗ.</p>
+      </div>
+      <div class="card">
+        <h3>nil vẫn gây panic</h3>
+        <p class="small muted">Compiler không bắt hết lỗi con trỏ; <code>nil</code> dereference vẫn làm service chết lúc chạy.</p>
+      </div>
+      <div class="card">
+        <h3>Generics còn mới</h3>
+        <p class="small muted">Chỉ có từ Go 1.18 (2022), nên nhiều thư viện cũ chưa tận dụng.</p>
+      </div>
+      <div class="card">
+        <h3>Hệ sinh thái ML, data</h3>
+        <p class="small muted">Vẫn ít hơn Python đáng kể. Đây là lý do <b style="color:var(--ink)">service AI/data nên giữ nguyên Python</b>.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- SO SÁNH -->
+<section id="so-sanh">
+  <div class="wrap">
+    <span class="eyebrow">05 — Đối chiếu</span>
+    <h2>So sánh nhanh: Python và Go cho API</h2>
+    <p class="lead">So sánh định tính, không phải benchmark.</p>
+
+    <div class="tw">
+      <table>
+        <tr>
+          <th style="width:19%">Tiêu chí</th>
+          <th class="py-col" style="width:40%">Python (Flask, Sanic, FastAPI)</th>
+          <th class="go-col" style="width:41%">Go</th>
+        </tr>
+        <tr><td>Mô hình thực thi</td><td>Thông dịch (interpreter), chạy bytecode</td><td>Biên dịch thành mã máy trước khi chạy</td></tr>
+        <tr><td>Hiệu năng</td><td>Phụ thuộc interpreter, thường cần nhiều tài nguyên hơn</td><td>Biên dịch native, hiệu năng cao và ổn định</td></tr>
+        <tr><td>Concurrency</td><td>GIL; async/await cần kỷ luật khi thiết kế</td><td>Goroutine và channel tích hợp sẵn</td></tr>
+        <tr><td>Kiểu dữ liệu</td><td>Type hint, không được ép buộc khi chạy</td><td>Kiểu tĩnh, compiler kiểm tra ngay</td></tr>
+        <tr><td>Triển khai</td><td>Môi trường Python, dependency, image khá lớn</td><td>Một binary, image nhỏ, khởi động nhanh</td></tr>
+        <tr><td>Hệ sinh thái AI/data</td><td><b style="color:var(--py)">Rất mạnh</b></td><td>Hạn chế hơn — nên giữ service ML ở Python</td></tr>
+        <tr><td>Đọc và học</td><td>Quen thuộc, nhiều tài liệu</td><td>Nhỏ gọn, cần làm quen error handling và interface</td></tr>
+      </table>
+    </div>
+
+    <h3 style="margin-top:48px; font-size:1.25rem">Bốn lý do chính để chuyển</h3>
+    <div class="grid g4" style="margin-top:18px">
+      <div class="card"><div class="ico">01</div><h3>Hiệu năng và chi phí</h3><p class="small muted">Cùng một tải, thường cần ít tài nguyên hơn, giúp giảm chi phí hạ tầng.</p></div>
+      <div class="card"><div class="ico">02</div><h3>Xử lý đồng thời</h3><p class="small muted">Phù hợp với gateway, streaming và nhiều kết nối cùng lúc, không bị GIL giới hạn.</p></div>
+      <div class="card"><div class="ico">03</div><h3>Độ tin cậy khi codebase lớn</h3><p class="small muted">Kiểu tĩnh và compiler giúp refactor an toàn, giảm lỗi lúc chạy.</p></div>
+      <div class="card"><div class="ico">04</div><h3>Phù hợp cloud-native</h3><p class="small muted">Kubernetes, Docker, Terraform được viết bằng Go; team dễ dùng chung công cụ.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- RỦI RO -->
+<section id="rui-ro">
+  <div class="wrap">
+    <span class="eyebrow">06 — Đánh đổi</span>
+    <h2>Rủi ro và cách giảm thiểu</h2>
+    <p class="lead">Mỗi rủi ro đều có cách xử lý cụ thể. Rủi ro lớn nhất không phải kỹ thuật, mà là chuyển đổi quá rộng cùng lúc.</p>
+
+    <div class="tw">
+      <table>
+        <tr><th style="width:46%">Rủi ro</th><th class="go-col" style="width:54%">Cách giảm thiểu</th></tr>
+        <tr><td>Team cần thời gian làm quen với tư duy error, interface và con trỏ</td><td>Đào tạo nội bộ, chuẩn coding style, review kỹ trong giai đoạn đầu</td></tr>
+        <tr><td>Xử lý lỗi dài dòng với mẫu <code>if err != nil</code></td><td>Chuẩn hóa cách wrap lỗi và xử lý lỗi tập trung ở middleware</td></tr>
+        <tr><td>Chi phí chuyển đổi, đội phải tạm dừng một phần tính năng mới</td><td>Chia theo giai đoạn, ưu tiên service có lợi ích rõ, báo trước cho business</td></tr>
+        <tr><td>Hai hệ thống Python và Go chạy song song dễ lệch nhau</td><td>Contract test theo OpenAPI, so sánh response khi chạy song song</td></tr>
+        <tr><td>Dễ rơi vào viết lại toàn bộ, kéo dài tiến độ</td><td>Migrate từng phần, giữ nguyên contract API, có mốc đo lường rõ ràng</td></tr>
+      </table>
+    </div>
+
+    <h3 style="margin-top:48px; font-size:1.25rem">Hệ sinh thái Go cho API</h3>
+    <div class="grid g4" style="margin-top:18px">
+      <div class="card"><h3><code>net/http</code> và chi</h3><p class="small muted">Thư viện chuẩn đủ dùng cho nhiều API, có routing theo method từ Go 1.22. chi là router nhẹ, gần với <code>net/http</code>.</p></div>
+      <div class="card"><h3>Gin, Echo, Fiber</h3><p class="small muted">Framework phổ biến, middleware đầy đủ. Gin hỗ trợ validation bằng struct tag, thay cho hàm <code>Validate()</code> thủ công.</p></div>
+      <div class="card"><h3>pgx và sqlc</h3><p class="small muted">Driver PostgreSQL hiệu năng cao. sqlc sinh code type-safe từ câu SQL, thay cho ORM nặng.</p></div>
+      <div class="card"><h3>OpenTelemetry, Prometheus</h3><p class="small muted">Tracing, metrics và logging theo chuẩn, dễ tích hợp với stack đang có.</p></div>
+    </div>
+    <div class="note">Đây là các lựa chọn phổ biến, <strong>không phải danh sách bắt buộc</strong>. Nên chốt framework trong giai đoạn POC.</div>
+  </div>
+</section>
+
+<!-- LỘ TRÌNH -->
+<section id="lo-trinh">
+  <div class="wrap">
+    <span class="eyebrow">07 — Kế hoạch</span>
+    <h2>Lộ trình gợi ý: 4 giai đoạn</h2>
+    <p class="lead">Bấm vào từng giai đoạn để xem chi tiết. Thời gian mang tính tham khảo, điều chỉnh theo quy mô team.</p>
+
+    <div class="tl">
+      <button class="ph" aria-expanded="true"  data-ph="ph1"><div class="pn">Giai đoạn 1</div><div class="pt">Chuẩn bị</div><div class="pd">1–2 tuần</div></button>
+      <button class="ph" aria-expanded="false" data-ph="ph2"><div class="pn">Giai đoạn 2</div><div class="pt">Pilot</div><div class="pd">1 tháng (1 sprint)</div></button>
+      <button class="ph" aria-expanded="false" data-ph="ph3"><div class="pn">Giai đoạn 3</div><div class="pt">Mở rộng</div><div class="pd">3–6 tháng</div></button>
+      <button class="ph" aria-expanded="false" data-ph="ph4"><div class="pn">Giai đoạn 4</div><div class="pt">Hoàn tất</div><div class="pd">Sau đó</div></button>
+    </div>
+
+    <div class="ph-body" id="ph1">
+      <h3 style="font-size:1.15rem">Giai đoạn 1 — Chuẩn bị · 1–2 tuần</h3>
+      <p class="muted">Đào tạo Go cơ bản, chốt coding style và cấu trúc project, làm POC với một endpoint.</p>
+      <ul class="clean"><li>Chốt framework và bộ thư viện dùng chung trước khi viết service thật.</li><li>Dựng sẵn khung project mẫu để các service sau copy, tránh mỗi người một kiểu.</li></ul>
+    </div>
+    <div class="ph-body" id="ph2" hidden>
+      <h3 style="font-size:1.15rem">Giai đoạn 2 — Pilot · 1 tháng</h3>
+      <p class="muted">Chọn service content hoặc account, viết lại bằng Go, chạy song song và so sánh kết quả.</p>
+      <ul class="clean"><li>Đây là lúc điền số thật vào bảng hiệu năng ở mục Kỹ thuật.</li><li>Giữ nguyên contract API để có thể so sánh response hai bên.</li></ul>
+    </div>
+    <div class="ph-body" id="ph3" hidden>
+      <h3 style="font-size:1.15rem">Giai đoạn 3 — Mở rộng · 3–6 tháng</h3>
+      <p class="muted">Migrate theo nhóm service, dùng strangler pattern, cập nhật CI/CD và monitoring.</p>
+      <ul class="clean"><li>Service AI/data giữ nguyên Python — không nằm trong phạm vi chuyển đổi.</li></ul>
+    </div>
+    <div class="ph-body" id="ph4" hidden>
+      <h3 style="font-size:1.15rem">Giai đoạn 4 — Hoàn tất · sau đó</h3>
+      <p class="muted">Tắt dần service Python cũ, dọn hạ tầng, cập nhật tài liệu và runbook.</p>
+    </div>
+
+    <h3 style="margin-top:52px; font-size:1.25rem">Cách migrate an toàn</h3>
+    <p class="muted small" style="max-width:72ch">Migrate theo từng lát cắt, không viết lại một lần. Mỗi bước đều có thể đảo ngược nếu có vấn đề.</p>
+    <div class="grid g4" style="margin-top:18px">
+      <div class="card"><h3>Strangler fig</h3><p class="small muted">Đặt gateway trước hệ thống, chuyển từng endpoint sang Go; phần còn lại vẫn chạy Python.</p></div>
+      <div class="card"><h3>Giữ contract</h3><p class="small muted">Chốt OpenAPI của API hiện tại và chạy contract test cho cả hai bên.</p></div>
+      <div class="card"><h3>Chạy song song</h3><p class="small muted">Dùng shadow traffic hoặc canary, so sánh response và latency trước khi cắt.</p></div>
+      <div class="card"><h3>Rollback sẵn sàng</h3><p class="small muted">Dùng feature flag hoặc trọng số route để quay về Python trong vài phút.</p></div>
+    </div>
+    <div class="note warn">Rủi ro chính đến từ việc <strong>cắt chuyển đột ngột</strong>, nên luôn phải có đường lui.</div>
+  </div>
+</section>
+
+<!-- ĐỀ XUẤT -->
+<section id="de-xuat">
+  <div class="wrap">
+    <span class="eyebrow">08 — Chốt lại</span>
+    <h2>Đề xuất và bước tiếp theo</h2>
+    <p class="lead">Ba quyết định cần có khi kết thúc buổi trình bày.</p>
+
+    <div class="steps">
+      <div class="step">
+        <div class="sn">1</div>
+        <div>
+          <h3>Đồng ý nguyên tắc</h3>
+          <p class="small muted" style="margin:0">Chuyển đổi dần, không viết lại toàn bộ. Giữ nguyên contract API ở mỗi bước.</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="sn">2</div>
+        <div>
+          <h3>Chọn một service pilot</h3>
+          <p class="small muted" style="margin:0">Giao 1–2 người làm POC trong 4 tuần. Ưu tiên service có lợi ích rõ và không critical.</p>
+        </div>
+      </div>
+      <div class="step">
+        <div class="sn">3</div>
+        <div>
+          <h3>Thống nhất số liệu baseline</h3>
+          <p class="small muted" style="margin:0 0 10px">Không có baseline thì không so sánh được kết quả pilot. Ba con số cần chốt trước:</p>
+          <p class="small" style="margin:0; display:flex; gap:8px; flex-wrap:wrap">
+            <span class="todo">p95 latency hiện tại</span>
+            <span class="todo">CPU / RAM mỗi pod</span>
+            <span class="todo">chi phí hạ tầng mỗi tháng</span>
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">Phạm vi chuyển đổi: <strong>chỉ core API services</strong>. Service AI và data giữ nguyên Python.</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    Đề xuất kỹ thuật &middot; Team API &middot; Tháng 12/2026 &nbsp;·&nbsp;
+    Nội dung chuyển thể từ deck <em>Chuyển đổi API từ Python sang Golang</em>.
+    Các số liệu Go (GOGC, chi phí race detector, mốc Generics 1.18) đối chiếu từ tài liệu và release notes chính thức của Go.
+  </div>
+</footer>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ---- Tabs ---- */
+  var tabs = document.querySelectorAll('.tab');
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function () {
+      tabs.forEach(function (o) {
+        o.setAttribute('aria-selected', 'false');
+        var p = document.getElementById(o.dataset.p);
+        if (p) p.hidden = true;
+      });
+      t.setAttribute('aria-selected', 'true');
+      var panel = document.getElementById(t.dataset.p);
+      if (panel) panel.hidden = false;
+    });
+  });
+
+  /* ---- Roadmap phases ---- */
+  var phases = document.querySelectorAll('.ph');
+  phases.forEach(function (b) {
+    b.addEventListener('click', function () {
+      phases.forEach(function (o) {
+        o.setAttribute('aria-expanded', 'false');
+        var body = document.getElementById(o.dataset.ph);
+        if (body) body.hidden = true;
+      });
+      b.setAttribute('aria-expanded', 'true');
+      var body = document.getElementById(b.dataset.ph);
+      if (body) body.hidden = false;
+    });
+  });
+
+  /* ---- Scrollspy ---- */
+  var links = Array.prototype.slice.call(document.querySelectorAll('.nav-links a'));
+  var sections = links.map(function (a) {
+    return document.querySelector(a.getAttribute('href'));
+  }).filter(Boolean);
+
+  function spy() {
+    // The active link is the last section whose top has passed under the nav.
+    // Picking one winner per scroll avoids two links lighting up at once.
+    var line = 140, current = -1;
+    for (var i = 0; i < sections.length; i++) {
+      if (sections[i].getBoundingClientRect().top <= line) current = i;
+    }
+    links.forEach(function (a) { a.classList.remove('active'); });
+    if (current >= 0) links[current].classList.add('active');
+  }
+
+  if (sections.length) {
+    var ticking = false;
+    window.addEventListener('scroll', function () {
+      if (ticking) return;
+      ticking = true;
+      window.requestAnimationFrame(function () { spy(); ticking = false; });
+    }, { passive: true });
+    spy();
+  }
+
+  /* ---- GIL simulation ---- */
+  var SLOTS = 12, THREADS = 3;
+  var host = document.getElementById('gilThreads');
+  var playBtn = document.getElementById('gilPlay');
+  var modeBtn = document.getElementById('gilMode');
+  var parallel = false, timer = null, step = 0;
+
+  function build() {
+    if (!host) return;
+    host.innerHTML = '';
+    for (var t = 0; t < THREADS; t++) {
+      var row = document.createElement('div');
+      row.className = 'thread';
+      var name = document.createElement('div');
+      name.className = 'tn';
+      name.textContent = (parallel ? 'goroutine ' : 'thread ') + (t + 1);
+      var track = document.createElement('div');
+      track.className = 'track';
+      track.dataset.t = String(t);
+      row.appendChild(name);
+      row.appendChild(track);
+      host.appendChild(row);
+    }
+  }
+
+  function render(upto) {
+    var tracks = host.querySelectorAll('.track');
+    for (var t = 0; t < tracks.length; t++) {
+      tracks[t].innerHTML = '';
+      for (var s = 0; s < upto; s++) {
+        var d = document.createElement('div');
+        // With the GIL, only one thread runs per time slice (round robin).
+        // Without it, every worker runs in every slice.
+        var running = parallel || (s % THREADS === t);
+        d.className = 'slot ' + (running ? 'run' : 'wait');
+        d.style.left = (s * (100 / SLOTS)) + '%';
+        d.style.width = (100 / SLOTS) + '%';
+        tracks[t].appendChild(d);
+      }
+    }
+  }
+
+  function stop() {
+    if (timer) { clearInterval(timer); timer = null; }
+    if (playBtn) {
+      playBtn.setAttribute('aria-pressed', 'false');
+      playBtn.textContent = 'Chạy mô phỏng';
+    }
+  }
+
+  function play() {
+    stop();
+    step = 0;
+    render(0);
+    if (playBtn) {
+      playBtn.setAttribute('aria-pressed', 'true');
+      playBtn.textContent = 'Dừng';
+    }
+    timer = setInterval(function () {
+      step++;
+      render(step);
+      if (step >= SLOTS) stop();
+    }, 230);
+  }
+
+  if (playBtn) {
+    playBtn.addEventListener('click', function () {
+      if (timer) { stop(); } else { play(); }
+    });
+  }
+
+  if (modeBtn) {
+    modeBtn.addEventListener('click', function () {
+      parallel = !parallel;
+      modeBtn.setAttribute('aria-pressed', parallel ? 'true' : 'false');
+      modeBtn.textContent = parallel ? 'Quay lại Python (có GIL)' : 'Chuyển sang Go (không GIL)';
+      var cap = document.getElementById('gilCaption');
+      if (cap) {
+        cap.textContent = parallel
+          ? 'Ba goroutine Go, tác vụ CPU-bound — chạy song song'
+          : 'Ba thread Python, tác vụ CPU-bound';
+      }
+      build();
+      render(SLOTS);
+      stop();
+    });
+  }
+
+  build();
+  render(SLOTS);
+})();
+</script>
+</body>
+</html>
